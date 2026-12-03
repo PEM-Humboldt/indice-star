@@ -32,10 +32,10 @@ if (!require(exactextractr)) {
 # ------------------------------------------------------------------------------
 
 # Rutas de entrada
-dir_aoh      <- "C:/Users/walter.garcia/Documents/STAR/AOH_Generados_MM"
-csv_file     <- "C:/Users/walter.garcia/Documents/STAR/especies_mm2.csv"
-teselas_file <- "C:/Users/walter.garcia/Downloads/Teselas_Paisajes Focales Núcleos-20260409T192519Z-3-001/Teselas_Paisajes Focales Núcleos/Teselas_Nucleo_Magdalena_Medio/NMM_PF_Buffer_10km.shp"
-dir_pressure <- "C:/Users/walter.garcia/Documents/STAR/Presiones"
+dir_aoh      <- "/AOH_Generados_MM" #ruta carpetas generadas
+csv_file     <- "/especies_mm2.csv" # achivo con especies amenazadas
+teselas_file <- "/NMM_PF_Buffer_10km.shp" # capa teselada
+dir_pressure <- "Presiones" # directoria donde se encuentran las presiones de la huella
 
 # Rutas de salida independientes para resultados espaciales y tabulares
 output_dir_teselas  <- "C:/Users/walter.garcia/Documents/STAR/Resultados_STAR_Teselas_MM"

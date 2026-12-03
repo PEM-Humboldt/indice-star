@@ -13,17 +13,17 @@ library(stringr)
 # ===============================
 
 # Carpeta donde están los SDMs (PIEDEMONTEMETA)
-dir_sdm <- "C:/Users/walter.garcia/Documents/STAR/recortados_MM"
+dir_sdm <- "recortados_MM" #ruta a carpeta Biomodelos 
 
 # Carpeta donde guardaremos los AOHs
-dir_aoh <- "C:/Users/walter.garcia/Documents/STAR/AOH_Generados_MM/"
+dir_aoh <- "/AOH_Generados_MM/"  ##Ruta a carpeta para guardar los recortes
 if (!dir.exists(dir_aoh)) {
   dir.create(dir_aoh, recursive = TRUE)
   cat("📁 Carpeta creada para AOHs:", dir_aoh, "\n")
 }
 
 # Archivo de metadata (opcional, solo para referencia)
-csv_file <- "C:/Users/walter.garcia/Documents/STAR/Especies_MM.csv"
+csv_file <- "Especies_MM.csv" # Ruta con las base de especies
 
 # ===============================
 # PARTE 2: BUSCAR ARCHIVOS SDM EN PIEDEMONTEMETA

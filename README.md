@@ -117,3 +117,11 @@ $$
 <p align="center">
   <img src="docs/assets/img/Riqueza.jpg" width="600">
 </p>
+
+
+## Requerimientos de archivos
+
+- Biomodelos o modelos de idoneidad de habitat en formato .tif
+- Base de informacion de las especies con su nivel de amenaza IUCN y rutas a los biomodelos
+- Area de interes, poligono donde se realizara el calculo en formato .shp
+- Area de interes en teselas, teselas con tamaño de calculo en formato .shp

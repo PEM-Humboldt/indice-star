@@ -1,72 +1,85 @@
-# =========================================
-# STAR POR TESELAS (VERSIÓN OPTIMIZADA Y RÁPIDA)
-# =========================================
+# ==============================================================================
+# TÍTULO: Evaluación Espacial del Índice STAR e Índice Híbrido (Piloto Colombia)
+# DESCRIPCIÓN: Este script contiene dos flujos optimizados para procesar mallas 
+#              hexagonales a escala nacional:
+#              - FLUJO A (STAR Puro): Filtra las teselas que intersecan tierra 
+#                firme, aplica filtros rápidos de extensión (BBOX) para evitar 
+#                recortes innecesarios, calcula el puntaje STAR acumulado por 
+#                hexágono y exporta los resultados en Shapefile y CSV.
+#              - FLUJO B (STAR + Riqueza + Cartografía): Precalcula áreas 
+#                globales en memoria, calcula simultáneamente STAR, riqueza 
+#                simple, riqueza ponderada e índice híbrido (70% STAR / 30% 
+#                Riqueza), exporta GeoPackage/Shapefile y genera el mapa final.
+# ==============================================================================
 
-library(terra)
-library(sf)
-library(dplyr)
-library(readr)
+# ------------------------------------------------------------------------------
+# 0. CARGA DE LIBRERÍAS
+# ------------------------------------------------------------------------------
+library(terra)    # Procesamiento espacial de datos ráster y vectoriales
+library(sf)       # Lectura, filtrado espacial y escritura de capas vectoriales
+library(dplyr)    # Manipulación, agrupación y resumen de tablas de datos
+library(readr)    # Lectura rápida y eficiente de archivos planos (CSV)
+library(ggplot2)  # Creación de cartografía temática de alta calidad
 
-# ===============================
-# 1. RUTAS
-# ===============================
-dir_aoh  <- "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/AOH"
-csv_file <- "C:/Users/walter.garcia/Documents/STAR/Especies_amenazadas.csv"
-aoi_file <- "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/teselas_hexagonos_colombia_50km.shp"
+# ==============================================================================
+# FLUJO A: CÁLCULO OPTIMIZADO DEL ÍNDICE STAR POR TESELA (SOLO TIERRA FIRME)
+# ==============================================================================
 
-# ===============================
-# 2. METADATA
-# ===============================
+# ------------------------------------------------------------------------------
+# 1. CONFIGURACIÓN DE RUTAS DE ENTRADA Y SALIDA (FLUJO A)
+# ------------------------------------------------------------------------------
+dir_aoh           <- "ruta/a/carpeta/AOH_Colombia"
+csv_file          <- "ruta/a/archivo/Especies_amenazadas.csv"
+aoi_file          <- "ruta/a/archivo/teselas_hexagonos_colombia_50km.shp"
+contorno_col_file <- "ruta/a/archivo/colombia_contorno_terrestre.shp"
+
+out_shp_star_a    <- "ruta/a/carpeta/salida/star_teselas_colombia.shp"
+out_csv_star_a    <- "ruta/a/carpeta/salida/STAR_teselas_detalle.csv"
+
+# ------------------------------------------------------------------------------
+# 2. CARGA DE METADATA Y ASIGNACIÓN DE PESOS UICN
+# ------------------------------------------------------------------------------
 meta <- read_delim(csv_file, delim = ";", show_col_types = FALSE)
 meta$species_file <- basename(meta$species_file)
 
+# Definir escala de ponderación STAR por categoría de amenaza UICN
 iucn_weights <- c("LC" = 0, "NT" = 100, "VU" = 200, "EN" = 300, "CR" = 400)
-meta$weight <- iucn_weights[meta$iucn_status]
+meta$weight  <- iucn_weights[meta$iucn_status]
 
-# ===============================
-# 3. TESELAS (AOI)
-# ===============================
-teselas <- st_read(aoi_file)
-teselas$GRID_ID <- 1:nrow(teselas)
+# ------------------------------------------------------------------------------
+# 3. PREPARACIÓN DE TESELAS, FILTRO TERRESTRE Y ALINEACIÓN DE CRS
+# ------------------------------------------------------------------------------
 
+# Listar archivos AOH y extraer el CRS de plantilla desde el primer ráster
+r_files <- list.files(dir_aoh, pattern = "_AOH\\.tif$", full.names = TRUE)
+if (length(r_files) == 0) stop("❌ No se encontraron rásters _AOH.tif en la carpeta especificada.")
+ref_crs <- crs(rast(r_files[1]))
 
-# Cargar el shapefile del límite de Colombia (o descargarlo si no lo tienes)
-# Asegúrate de reprojectarlo al mismo CRS que las teselas
-colombia_contorno <- st_read("C:/Users/walter.garcia/Documents/Indice de vacios/colombia_shapefile.shp") %>% 
+# Cargar malla hexagonal y filtrar únicamente las celdas que tocan tierra firme
+teselas <- st_read(aoi_file, quiet = TRUE)
+colombia_contorno <- st_read(contorno_col_file, quiet = TRUE) %>%
   st_transform(crs = st_crs(teselas))
 
-# Filtrar las teselas para quedarte SOLO con las que intersecan la tierra
 teselas <- st_filter(teselas, colombia_contorno)
 
-# Re-asignar IDs limpios
+# Asignar identificadores secuenciales limpios tras el filtrado y reproyectar al CRS ráster
 teselas$GRID_ID <- 1:nrow(teselas)
-teselas_proj <- st_transform(teselas, crs = ref_crs)
-teselas_vect <- vect(teselas_proj)
+teselas_proj    <- st_transform(teselas, crs = ref_crs)
+teselas_vect    <- vect(teselas_proj)
 
-# ===============================
-# 4. RASTERS & ALINEACIÓN DE CRS
-# ===============================
-r_files <- list.files(dir_aoh, pattern = "_AOH\\.tif$", full.names = TRUE)
-if (length(r_files) == 0) stop("❌ No hay AOHs en la carpeta especificadas")
+# ------------------------------------------------------------------------------
+# 4. BUCLE PRINCIPAL DE EVALUACIÓN POR TESELA (CON FILTRO BBOX)
+# ------------------------------------------------------------------------------
 
-# Tomamos el CRS del primer ráster y transformamos las teselas a ese CRS (¡UNA SOLA VEZ!)
-ref_crs <- crs(rast(r_files[1]))
-teselas_proj <- st_transform(teselas, crs = ref_crs)
-teselas_vect <- vect(teselas_proj)
-
-# ===============================
-# 5. LOOP PRINCIPAL
-# ===============================
-# Cambia '10' por 'nrow(teselas_vect)' para procesar todo el país
 num_teselas_a_procesar <- nrow(teselas_vect)
-resultados_lista <- vector("list", num_teselas_a_procesar)
+resultados_lista       <- vector("list", num_teselas_a_procesar)
 
 cat("🚀 Iniciando cálculo STAR para", num_teselas_a_procesar, "teselas...\n")
 
 for (i in seq_len(num_teselas_a_procesar)) {
   
-  poly <- teselas_vect[i]
-  poly_id <- teselas_proj$GRID_ID[i]
+  poly     <- teselas_vect[i]
+  poly_id  <- teselas_proj$GRID_ID[i]
   ext_poly <- ext(poly)
   
   cat("🧩 Procesando Tesela", i, "/", num_teselas_a_procesar, "\n")
@@ -74,46 +87,41 @@ for (i in seq_len(num_teselas_a_procesar)) {
   
   for (j in seq_along(r_files)) {
     
-    r_file <- r_files[j]
+    r_file      <- r_files[j]
     spname_file <- basename(r_file)
     
+    # Buscar metadata y omitir especies sin registro o de Preocupación Menor (LC = 0)
     row_meta <- meta %>% filter(species_file == spname_file)
     if (nrow(row_meta) == 0) next
     
     peso <- row_meta$weight[1]
     if (is.na(peso) || peso == 0) next
     
-    r <- rast(r_file)
+    r     <- rast(r_file)
     ext_r <- ext(r)
     
-    # ⚡ FILTRO 1: Si las extensiones BBOX no intersecan, saltar rápido sin cargar ni recortar
+    # Filtro rápido BBOX: si los rectángulos envolventes no se tocan, saltar sin recortar
     if (is.null(intersect(ext_poly, ext_r))) next
     
-    # Convertir a binario si no lo está
-    r_bin <- r == 1
-    
-    # ⚡ Recorte seguro
+    # Binarizar presencia (1) y ejecutar recorte seguro sobre la tesela
+    r_bin  <- r == 1
     r_crop <- tryCatch({ crop(r_bin, poly) }, error = function(e) NULL)
     if (is.null(r_crop)) next
     
     r_mask <- mask(r_crop, poly)
     
-    # Conteo de celdas solapadas en la tesela
-    ca_crop <- freq(r_mask)
-    overlap_cells <- ifelse(any(ca_crop$value == 1, na.rm = TRUE),
-                            ca_crop$count[ca_crop$value == 1], 0)
-    
+    # Contar celdas de hábitat dentro de la tesela actual
+    ca_crop       <- freq(r_mask)
+    overlap_cells <- ifelse(any(ca_crop$value == 1, na.rm = TRUE), ca_crop$count[ca_crop$value == 1], 0)
     if (overlap_cells == 0) next
     
-    # Conteo global del hábitat de la especie
-    ca_global <- freq(r_bin)
-    global_cells <- ifelse(any(ca_global$value == 1, na.rm = TRUE),
-                           ca_global$count[ca_global$value == 1], 0)
-    
+    # Contar total de celdas de hábitat global de la especie
+    ca_global    <- freq(r_bin)
+    global_cells <- ifelse(any(ca_global$value == 1, na.rm = TRUE), ca_global$count[ca_global$value == 1], 0)
     if (global_cells == 0) next
     
-    # Cálculos STAR
-    START <- overlap_cells / global_cells
+    # Calcular proporción de hábitat (START) y puntaje STAR ponderado
+    START        <- overlap_cells / global_cells
     STAR_species <- START * peso
     
     resultados_poly[[j]] <- data.frame(
@@ -132,9 +140,9 @@ for (i in seq_len(num_teselas_a_procesar)) {
   resultados_lista[[i]] <- bind_rows(resultados_poly)
 }
 
-# ===============================
-# 6. UNIR RESULTADOS Y LIMPIAR
-# ===============================
+# ------------------------------------------------------------------------------
+# 5. CONSOLIDACIÓN, UNIÓN ESPACIAL Y EXPORTACIÓN (FLUJO A)
+# ------------------------------------------------------------------------------
 resultados_final <- bind_rows(resultados_lista)
 
 if (nrow(resultados_final) == 0) {
@@ -146,98 +154,81 @@ if (nrow(resultados_final) == 0) {
     summarise(STAR_total = sum(STAR_species, na.rm = TRUE), .groups = "drop")
 }
 
-# ===============================
-# 7. UNIR CON SHAPE (Manejando NAs)
-# ===============================
+# Unir puntajes a la malla vectorial rellenando con 0 las teselas sin especies
 teselas_STAR <- teselas %>%
   left_join(STAR_por_tesela, by = "GRID_ID") %>%
-  mutate(STAR_total = ifelse(is.na(STAR_total), 0, STAR_total)) # Rellenar NAs con 0
+  mutate(STAR_total = ifelse(is.na(STAR_total), 0, STAR_total))
 
-# ===============================
-# 8. GUARDAR
-# ===============================
-# Para guardar como Shapefile:
-st_write(teselas_STAR, 
-         "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/star_t2.shp", 
-         delete_dsn = TRUE)
+st_write(teselas_STAR, out_shp_star_a, delete_dsn = TRUE)
+write.csv(resultados_final, out_csv_star_a, row.names = FALSE)
 
-write.csv(resultados_final, 
-          "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/STAR_teselas_detalle.csv", 
-          row.names = FALSE)
-
-cat("\n✅ STAR por teselas completado exitosamente.\n")
+cat("\n✅ Flujo A: STAR por teselas completado exitosamente.\n")
 
 
+# ==============================================================================
+# FLUJO B: CÁLCULO INTEGRAL (STAR + RIQUEZA + ÍNDICE HÍBRIDO) Y CARTOGRAFÍA
+# ==============================================================================
 
-library(terra)
-library(sf)
-library(dplyr)
-library(readr)
-library(ggplot2)
+# ------------------------------------------------------------------------------
+# 6. CONFIGURACIÓN DE RUTAS DE ENTRADA Y SALIDA (FLUJO B)
+# ------------------------------------------------------------------------------
+dir_aoh_b      <- "ruta/a/carpeta/AOH_Colombia"
+csv_file_b     <- "ruta/a/archivo/Especies_amenazadas.csv"
+aoi_file_b     <- "ruta/a/archivo/teselas_hexagonos_colombia_50km.shp"
 
-# ===============================
-# 1. RUTAS
-# ===============================
-dir_aoh  <- "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/AOH"
-csv_file <- "C:/Users/walter.garcia/Documents/STAR/Especies_amenazadas.csv"
-aoi_file <- "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/teselas_hexagonos_colombia_50km.shp"
+out_gpkg_b     <- "ruta/a/carpeta/salida/STAR_RICH_teselas.gpkg"
+out_shp_b      <- "ruta/a/carpeta/salida/STAR_RICH_teselas.shp"
+out_csv_b      <- "ruta/a/carpeta/salida/STAR_RICH_detalle.csv"
+out_mapa_png_b <- "ruta/a/carpeta/salida/Mapa_riqueza_ponderada.png"
 
-# ===============================
-# 2. METADATA & PESOS IUCN
-# ===============================
-meta <- read_delim(csv_file, delim = ";", show_col_types = FALSE)
+# ------------------------------------------------------------------------------
+# 7. CARGA DE METADATA, TESELAS Y RÁSTER DE REFERENCIA
+# ------------------------------------------------------------------------------
+meta <- read_delim(csv_file_b, delim = ";", show_col_types = FALSE)
 meta$species_file <- basename(meta$species_file)
 
 iucn_weights <- c("LC" = 0, "NT" = 100, "VU" = 200, "EN" = 300, "CR" = 400)
-meta$weight <- iucn_weights[meta$iucn_status]
+meta$weight  <- iucn_weights[meta$iucn_status]
 
-# ===============================
-# 3. TESELAS
-# ===============================
-teselas <- st_read(aoi_file, quiet = TRUE)
+teselas         <- st_read(aoi_file_b, quiet = TRUE)
 teselas$GRID_ID <- 1:nrow(teselas)
 
-# ===============================
-# 4. RASTERS & CRS
-# ===============================
-r_files <- list.files(dir_aoh, pattern = "_AOH\\.tif$", full.names = TRUE)
-if (length(r_files) == 0) stop("❌ No hay AOHs en la carpeta")
+r_files <- list.files(dir_aoh_b, pattern = "_AOH\\.tif$", full.names = TRUE)
+if (length(r_files) == 0) stop("❌ No se encontraron rásters AOH en la carpeta especificada.")
 
-ref <- rast(r_files[1])
-
-# Reproyectamos la geometría vectorial al CRS del ráster (¡Una sola vez!)
+ref          <- rast(r_files[1])
 teselas_proj <- st_transform(teselas, crs(ref))
 teselas_vect <- vect(teselas_proj)
 
-# ===============================
-# 5. PRECALCULAR ÁREA GLOBAL
-# ===============================
-cat("📦 Precalculando áreas globales de hábitat...\n")
+# ------------------------------------------------------------------------------
+# 8. PRECÁLCULO DE ÁREAS GLOBALES EN MEMORIA (ACELERA EL BUCLE PRINCIPAL)
+# ------------------------------------------------------------------------------
+cat("📦 Precalculando áreas globales de hábitat por especie...\n")
 global_stats <- list()
 
 for (f in r_files) {
-  r <- rast(f)
+  r     <- rast(f)
   r_bin <- ifel(r == 1, 1, NA)
   
-  # Suma directa de celdas
   g_cells <- global(r_bin, "sum", na.rm = TRUE)[1, 1]
   global_stats[[basename(f)]] <- ifelse(is.na(g_cells), 0, g_cells)
 }
 
-# ===============================
-# 6. LOOP PRINCIPAL (TODAS LAS TESELAS)
-# ===============================
-num_teselas <- nrow(teselas_vect)
+# ------------------------------------------------------------------------------
+# 9. BUCLE PRINCIPAL DE EVALUACIÓN POR TESELA (TODAS LAS TESELAS)
+# ------------------------------------------------------------------------------
+num_teselas      <- nrow(teselas_vect)
 resultados_lista <- vector("list", length = num_teselas)
 
 cat("🚀 Iniciando cálculo STAR + Riqueza para", num_teselas, "teselas...\n")
 
 for (i in seq_len(num_teselas)) {
   
-  poly <- teselas_vect[i]
-  poly_id <- teselas_proj$GRID_ID[i]
+  poly     <- teselas_vect[i]
+  poly_id  <- teselas_proj$GRID_ID[i]
   ext_poly <- ext(poly)
   
+  # Imprimir avance en consola cada 100 teselas para no saturar la salida
   if (i %% 100 == 0 || i == 1) {
     cat("🧩 Progreso: Tesela", i, "/", num_teselas, "\n")
   }
@@ -245,7 +236,7 @@ for (i in seq_len(num_teselas)) {
   resultados_poly <- list()
   
   for (j in seq_along(r_files)) {
-    r_file <- r_files[j]
+    r_file      <- r_files[j]
     spname_file <- basename(r_file)
     
     row_meta <- meta %>% filter(species_file == spname_file)
@@ -257,14 +248,13 @@ for (i in seq_len(num_teselas)) {
     global_cells <- global_stats[[spname_file]]
     if (is.null(global_cells) || global_cells == 0) next
     
-    r <- rast(r_file)
+    r     <- rast(r_file)
     ext_r <- ext(r)
     
-    # ⚡ FILTRO BBOX: Si no se solapan en extensión, saltar
+    # Filtro rápido BBOX: descartar especies fuera de la extensión del hexágono
     if (is.null(intersect(ext_poly, ext_r))) next
     
-    r_bin <- ifel(r == 1, 1, NA)
-    
+    r_bin  <- ifel(r == 1, 1, NA)
     r_crop <- tryCatch({ crop(r_bin, poly) }, error = function(e) NULL)
     if (is.null(r_crop)) next
     
@@ -272,11 +262,10 @@ for (i in seq_len(num_teselas)) {
     
     overlap_cells <- global(r_mask, "sum", na.rm = TRUE)[1, 1]
     overlap_cells <- ifelse(is.na(overlap_cells), 0, overlap_cells)
-    
     if (overlap_cells == 0) next
     
-    presence <- 1
-    START <- overlap_cells / global_cells
+    presence     <- 1
+    START        <- overlap_cells / global_cells
     STAR_species <- START * peso
     
     resultados_poly[[j]] <- data.frame(
@@ -296,9 +285,9 @@ for (i in seq_len(num_teselas)) {
   resultados_lista[[i]] <- bind_rows(resultados_poly)
 }
 
-# ===============================
-# 7. UNIR RESULTADOS Y MÉTRICAS
-# ===============================
+# ------------------------------------------------------------------------------
+# 10. CÁLCULO DE MÉTRICAS AGREGADAS, NORMALIZACIÓN E ÍNDICE HÍBRIDO
+# ------------------------------------------------------------------------------
 resultados_final <- bind_rows(resultados_lista)
 
 if (nrow(resultados_final) == 0) {
@@ -310,7 +299,7 @@ if (nrow(resultados_final) == 0) {
     STAR_RICH = 0
   )
 } else {
-  # Métricas
+  # 10.1 Métricas base por tesela
   STAR_por_tesela <- resultados_final %>%
     group_by(GRID_ID) %>%
     summarise(STAR_total = sum(STAR_species, na.rm = TRUE), .groups = "drop")
@@ -323,7 +312,7 @@ if (nrow(resultados_final) == 0) {
     group_by(GRID_ID) %>%
     summarise(richness_weighted = sum(weight * presence, na.rm = TRUE), .groups = "drop")
   
-  # Combinar
+  # 10.2 Unir métricas y reemplazar NAs por ceros
   fusion <- data.frame(GRID_ID = teselas$GRID_ID) %>%
     left_join(STAR_por_tesela, by = "GRID_ID") %>%
     left_join(riqueza_simple, by = "GRID_ID") %>%
@@ -334,7 +323,7 @@ if (nrow(resultados_final) == 0) {
       richness_weighted = ifelse(is.na(richness_weighted), 0, richness_weighted)
     )
   
-  # Normalización
+  # 10.3 Normalización Min-Max [0, 1] respecto al máximo nacional
   max_star <- max(fusion$STAR_total, na.rm = TRUE)
   max_rich <- max(fusion$richness, na.rm = TRUE)
   max_rw   <- max(fusion$richness_weighted, na.rm = TRUE)
@@ -343,41 +332,29 @@ if (nrow(resultados_final) == 0) {
   fusion$richness_norm          <- if (max_rich > 0) fusion$richness / max_rich else 0
   fusion$richness_weighted_norm <- if (max_rw > 0) fusion$richness_weighted / max_rw else 0
   
-  # Índice Híbrido (70% STAR + 30% Riqueza Ponderada)
+  # 10.4 Índice Híbrido Compuesto (70% STAR + 30% Riqueza Ponderada)
   fusion$STAR_RICH <- (fusion$STAR_norm * 0.7) + (fusion$richness_weighted_norm * 0.3)
 }
 
-# ===============================
-# 8. UNIR AL SHAPE & EXPORTAR
-# ===============================
-teselas_STAR <- teselas %>%
-  left_join(fusion, by = "GRID_ID")
+# ------------------------------------------------------------------------------
+# 11. UNIÓN ESPACIAL Y EXPORTACIÓN MULTIFORMATO
+# ------------------------------------------------------------------------------
+teselas_STAR <- teselas %>% left_join(fusion, by = "GRID_ID")
 
-# Guardar GeoPackage (Recomendado para conservar nombres de columnas completos)
-st_write(teselas_STAR, 
-         "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/star_ric.shp", 
-         delete_dsn = TRUE, quiet = TRUE)
+# Exportar como GeoPackage (.gpkg) para conservar los nombres de columnas completos
+st_write(teselas_STAR, out_gpkg_b, delete_dsn = TRUE, quiet = TRUE)
 
-# Guardar también como Shapefile
-st_write(teselas_STAR, 
-         "C:/Users/walter.garcia/Documents/STAR/STAR_RICH_teselas.shp", 
-         delete_dsn = TRUE, quiet = TRUE)
+# Exportar también como Shapefile (.shp) y tabla detallada (.csv)
+st_write(teselas_STAR, out_shp_b, delete_dsn = TRUE, quiet = TRUE)
+write.csv(resultados_final, out_csv_b, row.names = FALSE)
 
-write.csv(resultados_final, 
-          "C:/Users/walter.garcia/Documents/STAR/STAR_RICH_detalle.csv", 
-          row.names = FALSE)
+cat("\n✅ Flujo B: Cálculo STAR + Riqueza completado exitosamente.\n")
 
-cat("\n✅ Cálculo STAR + Riqueza completado exitosamente.\n")
+# ------------------------------------------------------------------------------
+# 12. CARTOGRAFÍA TEMÁTICA DE RIQUEZA PONDERADA (300 DPI)
+# ------------------------------------------------------------------------------
 
-# =========================================
-# MAPA GGPLOT2 (ADAPTADO)
-# =========================================
-
-# Ajustamos la variable a graficar (Richness Weighted o STAR_RICH)
-# Nota: Si lees desde .shp, 'richness_weighted' se recorta a 'rchnss_w' o 'rch_wghtd'
-var_mapa <- teselas_STAR$richness_weighted
-
-# Crear la clasificación por cortes
+# Discretizar los valores continuos de riqueza ponderada en 6 rangos de interpretación
 teselas_STAR <- teselas_STAR %>%
   mutate(
     clase = cut(
@@ -396,45 +373,39 @@ teselas_STAR <- teselas_STAR %>%
   )
 
 mapa <- ggplot(teselas_STAR) +
-  geom_sf(
-    aes(fill = clase),
-    color = "black",
-    linewidth = 0.05
-  ) +
+  geom_sf(aes(fill = clase), color = "black", linewidth = 0.05) +
   scale_fill_manual(
     values = c(
       "Sin especies (0)" = "#f7f7f7",
       "1 - 1600"         = "#d80027",
-      "1600 - 2200"     = "#f4a582",
-      "2200 - 2600"     = "#cccccc",
-      "2600 - 3600"     = "#888888",
-      "> 3600"          = "#333333"
+      "1600 - 2200"      = "#f4a582",
+      "2200 - 2600"      = "#cccccc",
+      "2600 - 3600"      = "#888888",
+      "> 3600"           = "#333333"
     ),
     drop = FALSE,
     name = NULL
   ) +
-  labs(
-    title = "Riqueza Ponderada por Tesela (Piloto Colombia)"
-  ) +
+  labs(title = "Riqueza Ponderada por Tesela (Piloto Colombia)") +
   theme_minimal() +
   theme(
-    plot.title = element_text(hjust = 0, size = 12, face = "bold"),
-    legend.position = "left",
+    plot.title        = element_text(hjust = 0, size = 12, face = "bold"),
+    legend.position   = "left",
     legend.key.height = unit(0.8, "cm"),
     legend.key.width  = unit(0.8, "cm"),
-    panel.grid.major = element_line(colour = "grey85", linewidth = 0.3),
-    panel.background = element_rect(fill = "white", colour = NA),
-    plot.background  = element_rect(fill = "white", colour = NA)
+    panel.grid.major  = element_line(colour = "grey85", linewidth = 0.3),
+    panel.background  = element_rect(fill = "white", colour = NA),
+    plot.background   = element_rect(fill = "white", colour = NA)
   )
 
 print(mapa)
 
-# Guardar imagen en alta resolución
+# Guardar mapa en alta resolución
 ggsave(
-  "C:/Users/walter.garcia/Documents/STAR/Mapa_riqueza_ponderada.png",
-  plot = mapa,
-  width = 10,
-  height = 8,
-  dpi = 300,
-  bg = "white"
+  filename = out_mapa_png_b,
+  plot     = mapa,
+  width    = 10,
+  height   = 8,
+  dpi      = 300,
+  bg       = "white"
 )

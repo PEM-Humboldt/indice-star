@@ -66,3 +66,10 @@ Evaluación del impacto de actividades humanas sobre especies amenazadas. Se inc
 4. Cálculo de presiones medias y ponderadas por STAR.
 
 * 📄 **Script:** [`Presiones_MM.R`](https://github.com/wagasuhum/indice_STAR/blob/main/codes/Presiones_MM.R)
+
+### capas de presiones huella espacial humana :
+* 📍 **Vias:** [`Vias`](https://drive.google.com/file/d/1milvkaKgJXkpokTFEs47nQVMrqeIFxLO/view?usp=drive_link)
+* 📍 **Fragmentacion:** [`Fragmentacion`](https://drive.google.com/file/d/1t7xf1EgAY2Yyt0VDup27gMyi5p2OH2fw/view?usp=drive_link)
+* * 📍 **Poblacion:** [`Poblacion`](https://drive.google.com/file/d/19eDUmXJaefeFX9GrXXNOq7EgXFvio5ao/view?usp=drive_link)
+* 📍 **Uso del suelo:** [`Uso del suelo`](https://drive.google.com/file/d/1milvkaKgJXkpokTFEs47nQVMrqeIFxLO/view?usp=drive_link)
+

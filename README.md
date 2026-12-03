@@ -115,7 +115,7 @@ $$
 ## Flujo de trabajo ajustado a metodologia instituto Humboldt
 
 <p align="center">
-  <img src="docs/assets/img/Riqueza.jpg" width="600">
+  <img src="docs/assets/img/Metodos_star_riqueza.jpg" width="600">
 </p>
 
 

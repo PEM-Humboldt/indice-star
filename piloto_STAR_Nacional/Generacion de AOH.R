@@ -1,75 +1,93 @@
-# ============================================================================
-# SCRIPT PARA GENERAR AOHs DESDE LOS SDMs EN PIEDEMONTEMETA
-# ============================================================================
+# ==============================================================================
+# TÍTULO: Generación de Áreas de Hábitat (AOH) a partir de Modelos de 
+#         Distribución de Especies (SDM) - Región Piedemonte Meta
+# DESCRIPCIÓN: Este script lee archivos ráster (.tif) de idoneidad de hábitat 
+#              (provenientes de Biomodelos), limpia y estandariza los nombres 
+#              científicos de las especies, binariza los mapas utilizando el 
+#              percentil 70 como umbral de corte y exporta los AOH resultantes 
+#              junto con una bitácora estadística en formato CSV.
+# ==============================================================================
 
-# Cargar librerías
-library(terra)
-library(dplyr)
-library(readr)
-library(stringr)
+# ------------------------------------------------------------------------------
+# 0. CARGA DE LIBRERÍAS
+# ------------------------------------------------------------------------------
+library(terra)    # Procesamiento eficiente de datos espaciales ráster
+library(dplyr)    # Operador pipe (%>%) y manipulación de tablas de datos
+library(readr)    # Lectura rápida de archivos planos (CSV)
+library(stringr)  # Limpieza y extracción de cadenas de texto con regex
 
-# ===============================
-# PARTE 1: CONFIGURACIÓN DE RUTAS
-# ===============================
+# ------------------------------------------------------------------------------
+# PARTE 1: CONFIGURACIÓN DE RUTAS Y DIRECTORIOS
+# ------------------------------------------------------------------------------
 
-# Carpeta donde están los SDMs (PIEDEMONTEMETA)
-dir_sdm <- "C:/Users/walter.garcia/Documents/STAR/Modelos finales/Final"
+# Directorio de entrada: contiene los modelos SDM originales (.tif)
+dir_sdm <- "ruta/a/carpeta/modelos_sdm_entrada"
 
-# Carpeta donde guardaremos los AOHs
-dir_aoh <- "C:/Users/walter.garcia/Documents/Piloto STAR Colombia/AOH"
+# Directorio de salida: carpeta donde se guardarán los mapas AOH binarizados
+dir_aoh <- "ruta/a/carpeta/AOH_generados_salida"
+
+# Verificar si el directorio de salida existe; si no, crearlo automáticamente
 if (!dir.exists(dir_aoh)) {
   dir.create(dir_aoh, recursive = TRUE)
   cat("📁 Carpeta creada para AOHs:", dir_aoh, "\n")
 }
 
-# Archivo de metadata (opcional, solo para referencia)
-csv_file <- "C:/Users/walter.garcia/Documents/STAR/Especies_MM.csv"
+# Archivo CSV de metadatos de especies (disponible para futuras validaciones o cruces)
+csv_file <- "ruta/a/archivo/Especies_metadata.csv"
 
-# ===============================
-# PARTE 2: BUSCAR ARCHIVOS SDM EN PIEDEMONTEMETA
-# ===============================
+# ------------------------------------------------------------------------------
+# PARTE 2: EXPLORACIÓN Y LISTADO DE ARCHIVOS RÁSTER (SDM)
+# ------------------------------------------------------------------------------
 
-cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep="")
+cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep = "")
 cat("🔍 BUSCANDO ARCHIVOS SDM EN PIEDEMONTEMETA\n")
 cat(paste(rep("=", 60), collapse = ""), "\n")
 
-# Buscar todos los archivos .tif en PiedemonteMeta
-archivos_sdm <- list.files(dir_sdm, 
-                           pattern = "\\.tif$", 
-                           full.names = TRUE)
+# Obtener las rutas completas de todos los archivos GeoTIFF (.tif) en la carpeta
+archivos_sdm <- list.files(
+  path       = dir_sdm, 
+  pattern    = "\\.tif$",  # Expresión regular: asegura que termine exactamente en .tif
+  full.names = TRUE        # Devuelve la ruta completa necesaria para cargar el ráster
+)
 
 cat("Total archivos .tif encontrados:", length(archivos_sdm), "\n")
 
-# Mostrar los primeros 10 archivos
+# Vista previa de los primeros 10 archivos para comprobar lectura correcta
 cat("\nPrimeros 10 archivos:\n")
 for (i in 1:min(10, length(archivos_sdm))) {
   cat(sprintf("  %d. %s\n", i, basename(archivos_sdm[i])))
 }
 
-# ===============================
-# PARTE 3: USAR TODOS LOS ARCHIVOS
-# ===============================
+# ------------------------------------------------------------------------------
+# PARTE 3: SELECCIÓN DE ARCHIVOS A PROCESAR
+# ------------------------------------------------------------------------------
 
+# Se asigna el vector completo; permite filtrar un subconjunto fácilmente 
+# si se desean realizar corridas piloto (ej. archivos_sdm[1:5])
 archivos_principales <- archivos_sdm
 
 cat("\n", paste(rep("-", 40), collapse = ""), "\n")
 cat("Archivos a procesar:", length(archivos_principales), "\n")
 
+# ------------------------------------------------------------------------------
+# PARTE 4: FUNCIÓN DE LIMPIEZA Y ESTANDARIZACIÓN TAXONÓMICA
+# ------------------------------------------------------------------------------
 
-# ===============================
-# PARTE 4: FUNCIÓN PARA EXTRAER NOMBRE DE ESPECIE
-# ===============================
-
+#' Extrae y estandariza el nombre científico desde el nombre de archivo de Biomodelos
+#'
+#' @param nombre_archivo Cadena de texto con el nombre base del archivo (ej. "V1_Eira_barbara_MAXENT.tif").
+#' @return Cadena de texto con el nombre científico limpio (ej. "Eira barbara").
 extraer_nombre_especie <- function(nombre_archivo) {
-  # Limpiar el nombre del archivo
-  nombre_limpio <- nombre_archivo %>%
-    str_replace_all("\\.tif$", "") %>%
-    str_replace_all("^V[0-9]_", "") %>%
-    str_replace_all("_todos_|_foto_", "_") %>%
-    str_replace_all("_MAXENT$|_BRT$|_RF$|_MaxEnt$", "") %>%
-    str_replace_all("_", " ")
   
-  # Lista de correcciones manuales para casos especiales
+  # 1. Limpieza general mediante expresiones regulares (elimina prefijos/sufijos técnicos)
+  nombre_limpio <- nombre_archivo %>%
+    str_replace_all("\\.tif$", "") %>%                          # Quita extensión
+    str_replace_all("^V[0-9]_", "") %>%                         # Quita versión (ej. "V1_")
+    str_replace_all("_todos_|_foto_", "_") %>%                  # Quita etiquetas de origen de datos
+    str_replace_all("_MAXENT$|_BRT$|_RF$|_MaxEnt$", "") %>%     # Quita algoritmo de modelado
+    str_replace_all("_", " ")                                   # Reemplaza guiones bajos por espacios
+  
+  # 2. Diccionario de validación taxonómica (prioriza coincidencias exactas de especies clave)
   correcciones <- c(
     "Aramides cajaneus" = "Aramides cajaneus",
     "Arremon taciturnus" = "Arremon taciturnus",
@@ -142,7 +160,7 @@ extraer_nombre_especie <- function(nombre_archivo) {
     "Vanellus chilensis" = "Vanellus chilensis"
   )
   
-  # Buscar coincidencia en correcciones
+  # 3. Buscar si el nombre de archivo contiene alguna especie del diccionario
   for (patron in names(correcciones)) {
     patron_sin_espacios <- gsub(" ", "_", patron)
     if (grepl(patron_sin_espacios, nombre_archivo, ignore.case = TRUE)) {
@@ -150,97 +168,97 @@ extraer_nombre_especie <- function(nombre_archivo) {
     }
   }
   
+  # Si no está en el diccionario, devuelve el nombre obtenido mediante regex
   return(nombre_limpio)
 }
 
-# ===============================
-# PARTE 5: GENERAR AOHs
-# ===============================
+# ------------------------------------------------------------------------------
+# PARTE 5: PROCESAMIENTO ITERATIVO Y GENERACIÓN DE AOHs
+# ------------------------------------------------------------------------------
 
-cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep="")
+cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep = "")
 cat("🌍 GENERANDO AOHs (Percentil 70%)\n")
 cat(paste(rep("=", 60), collapse = ""), "\n")
 
-# Dataframe para registrar los AOHs generados
+# Inicializar tabla vacía para almacenar la bitácora de ejecución
 registro_aoh <- data.frame()
 
 for (i in 1:length(archivos_principales)) {
   
-  ruta_sdm <- archivos_principales[i]
+  ruta_sdm       <- archivos_principales[i]
   nombre_archivo <- basename(ruta_sdm)
-  
-  # Extraer nombre de especie
   nombre_especie <- extraer_nombre_especie(nombre_archivo)
   
   cat(sprintf("\n[%d/%d] Procesando: %s\n", i, length(archivos_principales), nombre_archivo))
   cat(sprintf("  Especie: %s\n", nombre_especie))
   
-  # Leer SDM
+  # Leer ráster SDM con manejo de errores (evita detener el bucle si un archivo falla)
   sdm <- try(rast(ruta_sdm))
   if (inherits(sdm, "try-error")) {
-    cat("  ❌ Error al leer el archivo\n")
+    cat("  ❌ Error al leer el archivo. Saltando al siguiente...\n")
     next
   }
   
-  # Mostrar información del raster
+  # Imprimir metadatos espaciales básicos en consola
   cat(sprintf("  Dimensiones: %d x %d celdas\n", ncol(sdm), nrow(sdm)))
   cat(sprintf("  Resolución: %.4f\n", mean(res(sdm))))
   
-  # Calcular percentil 70 para AOH
+  # Calcular el umbral de corte (percentil 70 de idoneidad de hábitat del ráster)
   vals <- values(sdm)
-  thr <- quantile(vals, 0.7, na.rm = TRUE)
+  thr  <- quantile(vals, 0.7, na.rm = TRUE)
   cat(sprintf("  Threshold (70%%): %.4f\n", thr))
   
-  # Crear AOH binario
+  # Binarizar el mapa: 1 = hábitat idóneo (presencia), 0 = no idóneo (ausencia)
   aoh <- sdm >= thr
-  aoh <- as.numeric(aoh)
+  aoh <- as.numeric(aoh) # Convierte valores lógicos (TRUE/FALSE) a numéricos (1/0)
   
-  # Estadísticas básicas
-  freq_aoh <- freq(aoh)
-  celdas_presencia <- ifelse(nrow(freq_aoh) > 1, freq_aoh[2,2], 0)
+  # Contar el total de píxeles con presencia (valor == 1)
+  # Nota: freq() ordena los valores ascendentemente; la fila 1 es 0 y la fila 2 es 1
+  freq_aoh         <- freq(aoh)
+  celdas_presencia <- ifelse(nrow(freq_aoh) > 1, freq_aoh[2, 2], 0)
   cat(sprintf("  Celdas con presencia: %s\n", format(celdas_presencia, big.mark = ",")))
   
-  # Generar nombre para el AOH
+  # Construir ruta de salida estandarizada (ej. "Eira_barbara_AOH.tif")
   nombre_aoh <- paste0(gsub(" ", "_", nombre_especie), "_AOH.tif")
-  ruta_aoh <- file.path(dir_aoh, nombre_aoh)
+  ruta_aoh   <- file.path(dir_aoh, nombre_aoh)
   
-  # Guardar AOH
+  # Exportar ráster binario a disco
   writeRaster(aoh, ruta_aoh, overwrite = TRUE)
   cat(sprintf("  ✅ AOH guardado: %s\n", nombre_aoh))
   
-  # Registrar
+  # Registrar métricas y metadatos de esta especie en la bitácora general
   registro_aoh <- rbind(registro_aoh, data.frame(
     archivo_original = nombre_archivo,
-    especie = nombre_especie,
-    archivo_aoh = nombre_aoh,
-    ruta_aoh = ruta_aoh,
+    especie          = nombre_especie,
+    archivo_aoh      = nombre_aoh,
+    ruta_aoh         = ruta_aoh,
     celdas_presencia = celdas_presencia,
-    threshold = thr,
+    threshold        = thr,
     fecha_generacion = Sys.time(),
     stringsAsFactors = FALSE
   ))
 }
 
-# ===============================
-# PARTE 6: GUARDAR REGISTRO
-# ===============================
+# ------------------------------------------------------------------------------
+# PARTE 6: EXPORTACIÓN DE BITÁCORA Y RESUMEN EN CONSOLA
+# ------------------------------------------------------------------------------
 
-cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep="")
+cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep = "")
 cat("📊 RESUMEN FINAL\n")
 cat(paste(rep("=", 60), collapse = ""), "\n")
 
-# Guardar registro completo
+# Exportar la tabla de registro completo en formato CSV
 registro_file <- file.path(dir_aoh, "Registro_AOHs_Completo.csv")
 write.csv(registro_aoh, registro_file, row.names = FALSE)
 
-# Mostrar resumen
+# Imprimir resumen global en consola
 cat("\n✅ PROCESO COMPLETADO\n")
 cat(paste(rep("-", 40), collapse = ""), "\n")
 cat("Total archivos procesados:", nrow(registro_aoh), "\n")
 cat("AOHs generados en:", dir_aoh, "\n")
 cat("Registro guardado en:", registro_file, "\n")
 
-# Listar los AOHs generados
+# Desplegar listado detallado de especies procesadas y su conteo de píxeles
 cat("\n📁 AOHS GENERADOS:\n")
 cat(paste(rep("-", 40), collapse = ""), "\n")
 for (i in 1:nrow(registro_aoh)) {
@@ -250,4 +268,4 @@ for (i in 1:nrow(registro_aoh)) {
               format(registro_aoh$celdas_presencia[i], big.mark = ",")))
 }
 
-cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep="")
+cat("\n", paste(rep("=", 60), collapse = ""), "\n", sep = "")

@@ -10,6 +10,10 @@ Para el cálculo del indicador **STAR**, se requiere recortar el área de inter�
 
 * 📄 **Script:** [`Generacion de AOH.R`](https://github.com/wagasuhum/indice_STAR/blob/main/codes/Generacion%20de%20AOH.R)
 
+### Area de habitat según zona de estudio:
+* 📍 **Casanare:** [`Area de habitat Casanare`](https://drive.google.com/drive/folders/1Soc9smN8on4hgRPbbiygtoDj9XwOZFcp?usp=drive_link)
+* 📍 **Magdalena Medio:** [`Area de habitat Magdalena Medio`](https://drive.google.com/drive/folders/1zH61XFMCchmDq24i8qkK3mVCgrYI2KAX?usp=drive_link)
+
 ---
 
 ## 2. Cálculo del Indicador STAR
@@ -67,8 +71,8 @@ Evaluación del impacto de actividades humanas sobre especies amenazadas. Se inc
 
 * 📄 **Script:** [`Presiones_MM.R`](https://github.com/wagasuhum/indice_STAR/blob/main/codes/Presiones_MM.R)
 
-### capas de presiones huella espacial humana :
-* 📍 **Vias:** [`Vias`](https://drive.google.com/file/d/1milvkaKgJXkpokTFEs47nQVMrqeIFxLO/view?usp=drive_link)
+### Raster de presiones huella espacial humana :
+* 📍 **Vias:** [`Vias`](https://drive.google.com/file/d/16lBv6Hbb1AgMOGCMMn5SqE20N2VIMVa2/view?usp=drive_link)
 * 📍 **Fragmentacion:** [`Fragmentacion`](https://drive.google.com/file/d/1t7xf1EgAY2Yyt0VDup27gMyi5p2OH2fw/view?usp=drive_link)
 * * 📍 **Poblacion:** [`Poblacion`](https://drive.google.com/file/d/19eDUmXJaefeFX9GrXXNOq7EgXFvio5ao/view?usp=drive_link)
 * 📍 **Uso del suelo:** [`Uso del suelo`](https://drive.google.com/file/d/1milvkaKgJXkpokTFEs47nQVMrqeIFxLO/view?usp=drive_link)

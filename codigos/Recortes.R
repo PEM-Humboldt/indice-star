@@ -1,67 +1,82 @@
-library(terra)
+# ==============================================================================
+# TÍTULO: Flujo de Preprocesamiento Espacial, Recorte de Modelos (SDM) y 
+#         Cartografía de Áreas de Estudio (Colombia)
+# DESCRIPCIÓN: Este script agrupa distintos flujos de trabajo geoespaciales:
+#              1. Inspección visual de un ráster individual.
+#              2. Recorte y remuestreo masivo usando otro ráster como plantilla.
+#              3. Recorte masivo usando límites administrativos (GADM: Boyacá/Casanare).
+#              4. Descarga y cálculo de áreas de municipios y polígonos locales.
+#              5. Generación de mapa cartográfico base y exportación de shapefiles.
+#              6. Recorte masivo robusto con validación de CRS y solape (Magdalena Medio).
+# ==============================================================================
 
-r <- rast("C:/Users/walter.garcia/Documents/STAR/recortados/clip_19012023_Apistogramma_macmasteri_MAXENT.tif")
+# ------------------------------------------------------------------------------
+# 0. CARGA DE LIBRERÍAS
+# ------------------------------------------------------------------------------
+library(terra)    # Procesamiento espacial de datos ráster y vectoriales
+library(geodata)  # Descarga directa de límites administrativos globales (GADM)
+
+# ==============================================================================
+# SECCIÓN 1: VISUALIZACIÓN RÁPIDA DE UN RÁSTER DE PRUEBA
+# ==============================================================================
+
+# Cargar un archivo ráster individual (.tif) y desplegarlo en pantalla
+r <- rast("ruta/a/carpeta/recortados/nombre_archivo_modelo.tif")
 plot(r)
 
+# ==============================================================================
+# SECCIÓN 2: RECORTE Y REMUESTREO MASIVO USANDO UN RÁSTER MÁSCARA
+# ==============================================================================
 
-library(terra)
+# Cargar el ráster que servirá como plantilla de extensión, resolución y proyección
+mask_raster <- rast("ruta/a/carpeta/referencia/raster_mascara.tif")
 
-# Raster máscara
-mask_raster <- rast("C:/Users/walter.garcia/Documents/STAR/PiedemonteMeta/Aramides_cajaneus_todos_BRT.tif")
+# Definir directorio de entrada con los modelos originales y carpeta de salida
+input_folder  <- "ruta/a/carpeta/modelos_originales"
+output_folder <- "ruta/a/carpeta/modelos_recortados"
+dir.create(output_folder, showWarnings = FALSE, recursive = TRUE)
 
-# Carpeta con los tif a recortar
-input_folder <- "C:/Users/walter.garcia/Documents/STAR/Modelos finales/Final"
-
-# Carpeta de salida
-output_folder <- "C:/Users/walter.garcia/Documents/STAR/recortados"
-dir.create(output_folder, showWarnings = FALSE)
-
-# Listar archivos
+# Listar todos los archivos GeoTIFF (.tif) en la carpeta de entrada
 files <- list.files(input_folder, pattern = "\\.tif$", full.names = TRUE)
 
 for (f in files) {
   
   r <- rast(f)
   
-  # Asegurar misma proyección
+  # Reproyectar el modelo si su Sistema de Coordenadas (CRS) difiere de la máscara
   if (!crs(r) == crs(mask_raster)) {
     r <- project(r, mask_raster)
   }
   
-  # Asegurar misma resolución/extensión
+  # Alinear resolución espacial y extensión exacta a la cuadrícula de la máscara
   r <- resample(r, mask_raster)
   
-  # Aplicar máscara
+  # Enmascarar píxeles fuera del área válida del ráster de referencia
   r_masked <- mask(r, mask_raster)
   
-  # Guardar
+  # Exportar ráster procesado agregando el prefijo "clip_"
   out_name <- file.path(output_folder, paste0("clip_", basename(f)))
   writeRaster(r_masked, out_name, overwrite = TRUE)
 }
 
+# ==============================================================================
+# SECCIÓN 3: RECORTE MASIVO POR DEPARTAMENTOS (BOYACÁ Y CASANARE)
+# ==============================================================================
 
-
-# casanare ----------------------------------------------------------------
-
-library(terra)
-
-# Descargar Colombia nivel departamentos
+# Descargar límites departamentales de Colombia (nivel 1) en carpeta temporal
 colombia <- geodata::gadm(country = "COL", level = 1, path = tempdir())
 
-# Ver nombres (IMPORTANTE)
+# Inspeccionar nombres oficiales en la tabla de atributos (verifica tildes/ortografía)
 unique(colombia$NAME_1)
 
-# Filtrar Boyacá y Casanare
-deps <- colombia[colombia$NAME_1 %in% c("Boyaca", "Casanare"), ]
-
-
+# Filtrar departamentos de interés y disolver sus límites internos en un solo polígono
+deps       <- colombia[colombia$NAME_1 %in% c("Boyaca", "Casanare"), ]
 deps_union <- aggregate(deps)
 
-input_folder <- "C:/Users/walter.garcia/Documents/STAR/Modelos finales/Final"
-
-output_folder <- "C:/Users/walter.garcia/Documents/STAR/recortados4"
-
-dir.create(output_folder, showWarnings = FALSE)
+# Configurar carpetas de entrada y salida para este recorte regional
+input_folder  <- "ruta/a/carpeta/modelos_originales"
+output_folder <- "ruta/a/carpeta/recortados_boyaca_casanare"
+dir.create(output_folder, showWarnings = FALSE, recursive = TRUE)
 
 files <- list.files(input_folder, pattern = "\\.tif$", full.names = TRUE)
 
@@ -69,302 +84,125 @@ for (f in files) {
   
   r <- rast(f)
   
-  # Reproyectar si es necesario
+  # Transformar el polígono al CRS del ráster (es más rápido que reproyectar el ráster)
   if (!crs(r) == crs(deps_union)) {
     deps_proj <- project(deps_union, crs(r))
   } else {
     deps_proj <- deps_union
   }
   
-  # Recorte + máscara
-  r_crop <- crop(r, deps_proj)
+  # Ajustar extensión rectangular (crop) y recortar al contorno exacto (mask)
+  r_crop   <- crop(r, deps_proj)
   r_masked <- mask(r_crop, deps_proj)
   
   out_name <- file.path(output_folder, paste0("clip_", basename(f)))
   writeRaster(r_masked, out_name, overwrite = TRUE)
 }
 
+# ==============================================================================
+# SECCIÓN 4: EXTRACCIÓN DE MUNICIPIOS (GADM NIVEL 2) Y CÁLCULO DE SUPERFICIE
+# ==============================================================================
 
+# Descargar límites municipales de Colombia (nivel 2)
+municipios <- geodata::gadm(country = "COL", level = 2, path = tempdir())
 
-# municpios ---------------------------------------------------------------
+# Consultar nombres disponibles de departamentos y municipios
+unique(municipios$NAME_1)
+unique(municipios$NAME_2)
 
-
-library(terra)
-library(geodata)
-
-# Descargar municipios de Colombia (nivel 2)
-municipios <- geodata::gadm(
-  country = "COL",
-  level = 2,
-  path = tempdir()
-)
-
-# Ver nombres de departamentos y municipios
-unique(municipios$NAME_1)   # departamentos
-unique(municipios$NAME_2)   # municipios
-
-# -----------------------------
-# MUNICIPIO EN BOYACÁ
-# Ejemplo: Tunja
-# -----------------------------
+# Extraer polígono del municipio de Cubará (Boyacá)
 cubara <- municipios[
-  municipios$NAME_1 == "Boyacá" &
-    municipios$NAME_2 == "Cubará",
+  municipios$NAME_1 == "Boyacá" & municipios$NAME_2 == "Cubará",
 ]
 
-# -----------------------------
-# MUNICIPIO EN CASANARE
-# Ejemplo: Yopal
-# -----------------------------
+# Extraer polígono del municipio de Aguazul (Casanare)
 paz <- municipios[
-  municipios$NAME_1 == "Casanare" &
-    municipios$NAME_2 == "Aguazul",
+  municipios$NAME_1 == "Casanare" & municipios$NAME_2 == "Aguazul",
 ]
 
-# Ver capas
+# Visualización individual y combinada de ambos municipios
 plot(cubara, col = "lightblue")
 plot(paz, col = "lightgreen")
 
-# -----------------------------
-# UNIR EN UNA SOLA CAPA
-# -----------------------------
 dos_municipios <- rbind(cubara, paz)
+plot(dos_municipios, col = c("lightblue", "lightgreen"))
 
-plot(dos_municipios,
-     col = c("lightblue", "lightgreen"))
-
+# Calcular superficie geométrica del polígono en kilómetros cuadrados
 expanse(paz, unit = "km")
 
-
-library(terra)
-
-# Cargar shapefile
-shape <- vect("C:/Users/walter.garcia/Documents/STAR/area_estudio/area_estudio.shp")
-
-# Ver información
+# Cargar un shapefile local del área de estudio y calcular su superficie
+shape <- vect("ruta/a/carpeta/area_estudio/area_estudio.shp")
 shape
-
-# Calcular área en km²
 expanse(shape, unit = "km")
 
+# ==============================================================================
+# SECCIÓN 5: COMPOSICIÓN CARTOGRÁFICA Y EXPORTACIÓN DE SHAPEFILES
+# ==============================================================================
 
+# Cargar shapefile local del área de estudio
+shape <- vect("ruta/a/carpeta/area_estudio/area_estudio.shp")
 
+# Obtener capas departamentales y municipales desde GADM
+departamentos <- geodata::gadm(country = "COL", level = 1, path = tempdir())
+deps          <- departamentos[departamentos$NAME_1 %in% c("Boyacá", "Casanare"), ]
 
+municipios <- geodata::gadm(country = "COL", level = 2, path = tempdir())
+cubara     <- municipios[municipios$NAME_1 == "Boyacá" & municipios$NAME_2 == "Cubará", ]
+Monterrey  <- municipios[municipios$NAME_1 == "Casanare" & municipios$NAME_2 == "Monterrey", ]
 
-# grafico -----------------------------------------------------------------
-
-
-library(terra)
-library(geodata)
-
-# =========================
-# Área de estudio
-# =========================
-shape <- vect(
-  "C:/Users/walter.garcia/Documents/STAR/area_estudio/area_estudio.shp"
-)
-
-# =========================
-# Departamentos Colombia
-# =========================
-departamentos <- geodata::gadm(
-  country = "COL",
-  level = 1,
-  path = tempdir()
-)
-
-# Boyacá y Casanare
-deps <- departamentos[
-  departamentos$NAME_1 %in% c("Boyacá", "Casanare"),
-]
-
-# =========================
-# Municipios Colombia
-# =========================
-municipios <- geodata::gadm(
-  country = "COL",
-  level = 2,
-  path = tempdir()
-)
-
-# Cubará - Boyacá
-cubara <- municipios[
-  municipios$NAME_1 == "Boyacá" &
-    municipios$NAME_2 == "Cubará",
-]
-
-# Aguazul - Casanare
-Monterrey <- municipios[
-  municipios$NAME_1 == "Casanare" &
-    municipios$NAME_2 == "Monterrey",
-]
-
-# =========================
-# Extensión del mapa
-# =========================
+# Calcular la extensión espacial envolvente que abarca todas las capas
 e <- ext(rbind(shape, deps, cubara, Monterrey))
 
-# =========================
-# MAPA
-# =========================
+# Configurar lienzo gráfico y dibujar capas superpuestas
 par(bg = "white")
 
-# Departamentos fondo
-plot(
-  deps,
-  ext = e + 0.3,
-  col = gray.colors(2, alpha = 0.15),
-  border = "gray50",
-  lwd = 1.5
-)
+plot(deps, ext = e + 0.3, col = gray.colors(2, alpha = 0.15), border = "gray50", lwd = 1.5)
+plot(shape, add = TRUE, col = rgb(0, 0.6, 0, 0.25), border = "darkgreen", lwd = 2.5)
+plot(cubara, add = TRUE, col = rgb(0, 0, 1, 0.30), border = "blue", lwd = 3)
+plot(Monterrey, add = TRUE, col = rgb(1, 0, 0, 0.30), border = "red", lwd = 3)
 
-# Área de estudio
-plot(
-  shape,
-  add = TRUE,
-  col = rgb(0, 0.6, 0, 0.25),
-  border = "darkgreen",
-  lwd = 2.5
-)
+# Añadir etiquetas sobre los centroides de municipios y departamentos
+text(centroids(cubara), labels = "Cubará", col = "blue", font = 2, cex = 0.9)
+text(centroids(Monterrey), labels = "Monterrey", col = "red", font = 2, cex = 0.9)
+text(centroids(deps), labels = deps$NAME_1, col = "gray30", font = 2, cex = 1)
 
-# Cubará
-plot(
-  cubara,
-  add = TRUE,
-  col = rgb(0, 0, 1, 0.30),
-  border = "blue",
-  lwd = 3
-)
-
-# Aguazul
-plot(
-  Monterrey,
-  add = TRUE,
-  col = rgb(1, 0, 0, 0.30),
-  border = "red",
-  lwd = 3
-)
-
-# =========================
-# Etiquetas municipios
-# =========================
-text(
-  centroids(cubara),
-  labels = "Cubará",
-  col = "blue",
-  font = 2,
-  cex = 0.9
-)
-
-text(
-  centroids(aguazul),
-  labels = "Aguazul",
-  col = "red",
-  font = 2,
-  cex = 0.9
-)
-
-# =========================
-# Etiquetas departamentos
-# =========================
-text(
-  centroids(deps),
-  labels = deps$NAME_1,
-  col = "gray30",
-  font = 2,
-  cex = 1
-)
-
-# =========================
-# Leyenda
-# =========================
+# Añadir leyenda cartográfica
 legend(
   "bottomleft",
-  legend = c(
-    "Área de estudio",
-    "Cubará",
-    "Aguazul"
-  ),
-  fill = c(
-    rgb(0, 0.6, 0, 0.25),
-    rgb(0, 0, 1, 0.30),
-    rgb(1, 0, 0, 0.30)
-  ),
-  border = c(
-    "darkgreen",
-    "blue",
-    "red"
-  ),
-  bty = "n",
-  cex = 0.9
+  legend = c("Área de estudio", "Cubará", "Monterrey"),
+  fill   = c(rgb(0, 0.6, 0, 0.25), rgb(0, 0, 1, 0.30), rgb(1, 0, 0, 0.30)),
+  border = c("darkgreen", "blue", "red"),
+  bty    = "n",
+  cex    = 0.9
 )
 
+# Exportar los polígonos municipales recortados como archivos Shapefile (.shp)
+writeVector(cubara, "ruta/a/carpeta/salida/cubara.shp", overwrite = TRUE)
+writeVector(Monterrey, "ruta/a/carpeta/salida/monterrey.shp", overwrite = TRUE)
 
-library(terra)
+# ==============================================================================
+# SECCIÓN 6: RECORTE ROBUSTO CON VALIDACIÓN DE CRS Y SOLAPE (MAGDALENA MEDIO)
+# ==============================================================================
 
-# Guardar Cubará
-writeVector(
-  cubara,
-  "C:/Users/walter.garcia/Documents/STAR/cubara.shp",
-  overwrite = TRUE
-)
-
-# Guardar Aguazul
-writeVector(
-  Monterrey,
-  "C:/Users/walter.garcia/Documents/STAR/monterrey.shp",
-  overwrite = TRUE
-)
-
-
-# Magdalena medio ----------------------------------------------------------------
-
-library(terra)
-library(geodata)
-
-# ---------------------------------------------------------
-# 1. Departamentos de interés
-# ---------------------------------------------------------
-
-deps <- colombia[colombia$NAME_1 %in%
-                   c("Norte de Santander",
-                     "Santander",
-                     "Cesar"), ]
-
-# Unir los departamentos
+# 1. Filtrar y unir departamentos del Magdalena Medio (asegúrate de tener 'colombia' cargado)
+deps <- colombia[colombia$NAME_1 %in% c("Norte de Santander", "Santander", "Cesar"), ]
 deps_union <- aggregate(deps)
 
-# ---------------------------------------------------------
-# 2. Carpetas
-# ---------------------------------------------------------
+# 2. Definir rutas genéricas de entrada y salida
+input_folder  <- "ruta/a/carpeta/modelos_originales"
+output_folder <- "ruta/a/carpeta/recortados_magdalena_medio"
+dir.create(output_folder, showWarnings = FALSE, recursive = TRUE)
 
-input_folder <- "C:/Users/walter.garcia/Documents/STAR/Modelos finales/Final"
-
-output_folder <- "C:/Users/walter.garcia/Documents/STAR/recortados_MM"
-
-dir.create(
-  output_folder,
-  showWarnings = FALSE,
-  recursive = TRUE
-)
-
-# ---------------------------------------------------------
-# 3. Buscar GeoTIFF
-# ---------------------------------------------------------
-
+# 3. Listar todos los archivos GeoTIFF disponibles
 files <- list.files(
   input_folder,
-  pattern = "\\.tif$",
-  full.names = TRUE,
+  pattern     = "\\.tif$",
+  full.names  = TRUE,
   ignore.case = TRUE
 )
-
 cat("GeoTIFF encontrados:", length(files), "\n")
 
-# ---------------------------------------------------------
-# 4. Procesar cada raster
-# ---------------------------------------------------------
-
+# 4. Procesar cada ráster con manejo de errores y validación geométrica
 for (f in files) {
   
   cat("\n========================================\n")
@@ -372,47 +210,28 @@ for (f in files) {
   
   tryCatch({
     
-    # Leer raster
     r <- rast(f)
     
-    # -----------------------------------------------
-    # Comprobar CRS
-    # -----------------------------------------------
-    
+    # Validar que el ráster tenga un Sistema de Coordenadas definido
     if (is.na(crs(r)) || crs(r) == "") {
-      
       cat("ERROR: El raster NO tiene CRS\n")
       cat("Se omite:", basename(f), "\n")
-      
       next
     }
     
     cat("CRS del raster:\n")
     print(crs(r))
     
-    # -----------------------------------------------
-    # Transformar departamentos al CRS del raster
-    # -----------------------------------------------
+    # Proyectar el polígono regional al sistema de coordenadas del ráster actual
+    deps_proj <- project(deps_union, crs(r))
     
-    deps_proj <- project(
-      deps_union,
-      crs(r)
-    )
-    
-    # -----------------------------------------------
-    # Comprobar extensiones
-    # -----------------------------------------------
-    
+    # Imprimir extensiones espaciales para diagnóstico en consola
     cat("Extensión raster:\n")
     print(ext(r))
-    
     cat("Extensión departamentos:\n")
     print(ext(deps_proj))
     
-    # -----------------------------------------------
-    # Comprobar si se intersectan
-    # -----------------------------------------------
-    
+    # Verificar matemáticamente si los rectángulos envolventes (bounding boxes) se superponen
     e1 <- ext(r)
     e2 <- ext(deps_proj)
     
@@ -423,58 +242,25 @@ for (f in files) {
       e1$ymin <= e2$ymax
     
     if (!overlap) {
-      
       cat("\n*** SIN INTERSECCIÓN ***\n")
       cat("El raster no cubre Norte de Santander/Santander/Cesar.\n")
       cat("Se omite:", basename(f), "\n")
-      
       next
     }
     
-    # -----------------------------------------------
-    # Recortar
-    # -----------------------------------------------
+    # Ejecutar recorte rectangular y aplicación de máscara poligonal
+    r_crop   <- crop(r, deps_proj)
+    r_masked <- mask(r_crop, deps_proj)
     
-    r_crop <- crop(
-      r,
-      deps_proj
-    )
-    
-    # -----------------------------------------------
-    # Aplicar máscara
-    # -----------------------------------------------
-    
-    r_masked <- mask(
-      r_crop,
-      deps_proj
-    )
-    
-    # -----------------------------------------------
-    # Nombre de salida
-    # -----------------------------------------------
-    
-    out_name <- file.path(
-      output_folder,
-      paste0("clip_", basename(f))
-    )
-    
-    # -----------------------------------------------
-    # Guardar
-    # -----------------------------------------------
-    
-    writeRaster(
-      r_masked,
-      out_name,
-      overwrite = TRUE
-    )
+    # Guardar resultado en la carpeta de salida
+    out_name <- file.path(output_folder, paste0("clip_", basename(f)))
+    writeRaster(r_masked, out_name, overwrite = TRUE)
     
     cat("OK:", out_name, "\n")
     
   }, error = function(e) {
-    
     cat("\n*** ERROR EN ARCHIVO ***\n")
     cat(basename(f), "\n")
     cat("Mensaje:", e$message, "\n")
-    
   })
 }

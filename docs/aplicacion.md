@@ -25,22 +25,25 @@ freq(aoh)
 ### Grafica de area de habitat
 plot(aoh, col = c("purple", "yellow"))
 
+### Grafica de area de habitat
+plot(aoh, col = c("purple", "yellow"))
+
 
 <p align="center">
-  <img src="https://wagasuhum.github.io/indice_STAR/assets/img/aoh_plot.png" width="600">
+  <img src="https://pem-humboldt.github.io/indice-star/assets/img/aoh_plot.png" width="600">
 </p>
 
 
 #### Area de habitat para *Dasypus novemcinctus* para varios años
 
 <p align="center">
-  <img src="https://wagasuhum.github.io/indice_STAR/assets/img/Dasypus.novemcinctus.png" width="600">
+  <img src="https://pem-humboldt.github.io/indice-star/assets/img/Dasypus.novemcinctus.png" width="600">
 </p>
 
 #### Area de habitat para *Dicotyles.tajacu* para varios años
 
 <p align="center">
-  <img src="https://wagasuhum.github.io/indice_STAR/assets/img/Dicotyles.tajacu.png" width="600">
+  <img src="https://pem-humboldt.github.io/indice-star/assets/img/Dicotyles.tajacu.png" width="600">
 </p>
 
 ### Guardado de raster de area de habitat

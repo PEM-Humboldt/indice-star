@@ -377,3 +377,33 @@ plot(shp["cluster"], main = "Clusters Espaciales de STAR (K-means)")
 
 # Calcular el puntaje STAR promedio dentro de cada cluster identificado
 aggregate(shp$STAR_total, by = list(Cluster = shp$cluster), FUN = mean, na.rm = TRUE)
+
+# ==============================================================================
+# FASE D: COBERTURA DE ESPECIES EN EL ÁREA DE INTERÉS (AOI)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 9. CÁLCULO DE REPRESENTATIVIDAD TAXONÓMICA EN EL AOI
+# ------------------------------------------------------------------------------
+
+# Contar el número total de especies únicas registradas en la tabla maestra de metadata
+total_species <- meta %>%
+  distinct(Species) %>%
+  nrow()
+
+# Contar cuántas de esas especies tienen al menos una celda de presencia dentro del AOI
+species_aoi <- results %>%
+  filter(aoi_celdas > 0) %>%
+  distinct(species_meta) %>%
+  nrow()
+
+# Calcular la proporción y el porcentaje de cobertura respecto al total esperado
+coverage     <- species_aoi / total_species
+coverage_pct <- coverage * 100
+
+# Desplegar reporte resumen en consola
+cat("\n COBERTURA DE ESPECIES EN EL AOI:\n")
+cat(paste(rep("-", 40), collapse = ""), "\n")
+cat(sprintf("Especies totales en metadata: %d\n", total_species))
+cat(sprintf("Especies presentes en AOI:    %d\n", species_aoi))
+cat(sprintf("Cobertura del AOI:            %.2f %%\n", coverage_pct))
